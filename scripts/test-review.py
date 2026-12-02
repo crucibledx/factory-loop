@@ -521,15 +521,15 @@ workflow = open(os.path.join(os.path.dirname(__file__), "..", ".github", "workfl
 reviewer_job, review_job = workflow.split("\n  reviewer:\n", 1)[1].split("\n  review:\n", 1)
 check("the reviewer job has no write permission", ": write" not in reviewer_job and "permissions:" in reviewer_job)
 check("the review job keeps its id (check review / review), needs the reviewer and runs even in a cancelled run",
-      "needs: reviewer" in review_job and "if: |\n      always() && (" in review_job)
+      "needs: [state, reviewer]" in review_job and "if: |\n      always() && " in review_job)
 checkouts = review_job.split("uses: actions/checkout@")[1:]
 check("the review job checks out only factory-loop and never gets the Factory key",
       len(checkouts) == 1 and "repository: crucibledx/factory-loop" in checkouts[0].split("- ")[0]
       and "pull_request.head.sha" not in review_job.split("env:", 1)[1].split("steps:", 1)[1]
       and "FACTORY_API_KEY" not in review_job)
 check("the review job fails when the run was cancelled or the reviewer did not succeed",
-      "if: always() && (cancelled() || (needs.reviewer.result != 'success' && needs.reviewer.result != 'skipped'))"
-      in review_job)
+      "always() && (cancelled() || needs.state.result != 'success' ||\n"
+      "          (needs.reviewer.result != 'success' && needs.reviewer.result != 'skipped'))" in review_job)
 check("the artifact is downloaded before factory-loop is checked out",
       review_job.index("name: Download the review") < review_job.index("uses: actions/checkout@"))
 check("the reviewer job sets up the resolved toolchain without lifecycle scripts, never the Bun-only steps",
@@ -542,6 +542,49 @@ check("the .factory-loop checkout leaves the workspace after its last use and be
       < reviewer_job.index("mv .factory-loop") < reviewer_job.index("- name: Review")
       and 'bash "$RUNNER_TEMP/factory-loop/review/run_reviewer.sh"' in reviewer_job
       and "LOOP_STANDARDS: ${{ runner.temp }}/factory-loop/" in reviewer_job)
+
+# Drafts are decided from the PR's state when the run starts, never from the event payload, which can be stale.
+state_job = workflow.split("\n  state:\n", 1)[1].split("\n  reviewer:\n", 1)[0]
+callers = [open(os.path.join(os.path.dirname(__file__), "..", *p)).read() for p in
+           ((".github", "workflows", "self-review.yml"), ("templates", "repo", ".github", "workflows", "crucible-loop.yml"))]
+check("no workflow decides on the payload's draft flag, so a stale payload cannot skip the review",
+      all("pull_request.draft" not in text for text in [workflow] + callers))
+check("the reviewer runs only when the state job read the PR as ready",
+      "needs: state" in reviewer_job
+      and "if: github.event_name == 'pull_request' && needs.state.outputs.draft == 'false'" in reviewer_job)
+check("the review job skips only a PR the state job read as a draft, and fails when the state job did not finish",
+      "needs: [state, reviewer]" in review_job and "always() && needs.state.outputs.draft != 'true' && (" in review_job
+      and "needs.state.result != 'success'" in review_job.split("- name: Check the reviewer finished", 1)[1]
+      .split("run:", 1)[0])
+state_step = "\n".join(line.strip() for line in state_job.split("run: |\n", 1)[1].splitlines())
+
+
+def run_state(is_draft, payload_draft, gh_status=0):
+    """The state job's step as written, with a fake gh answering for the PR and an event payload of its own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(f"{tmp}/bin")
+        with open(f"{tmp}/bin/gh", "w") as fh:
+            fh.write(f'#!/bin/sh\necho "$*" > "{tmp}/gh-args"\necho {"true" if is_draft else "false"}\n'
+                     f"exit {gh_status}\n")
+        os.chmod(f"{tmp}/bin/gh", 0o755)
+        with open(f"{tmp}/event.json", "w") as fh:
+            json.dump({"pull_request": {"number": 7, "draft": payload_draft}}, fh)
+        open(f"{tmp}/out", "w").close()
+        env = {"PATH": f"{tmp}/bin:" + os.environ["PATH"], "GITHUB_OUTPUT": f"{tmp}/out",
+               "GITHUB_EVENT_PATH": f"{tmp}/event.json", "REPO": "o/r", "PR": "7", "GH_TOKEN": "x"}
+        done = subprocess.run(["bash", "-eo", "pipefail", "-c", state_step], env=env, capture_output=True, text=True)
+        args = open(f"{tmp}/gh-args").read() if os.path.exists(f"{tmp}/gh-args") else ""
+        return done.returncode, open(f"{tmp}/out").read(), args
+
+
+code, out, args = run_state(is_draft=False, payload_draft=True)
+check("a stale draft payload on a PR already marked ready reads as ready, so it is reviewed",
+      code == 0 and out == "draft=false\n" and args.split() == ["pr", "view", "7", "--repo", "o/r", "--json",
+                                                                 "isDraft", "--jq", ".isDraft"])
+code, out, _ = run_state(is_draft=True, payload_draft=False)
+check("a PR that is a draft when the run starts reads as a draft, so it is skipped", code == 0 and out == "draft=true\n")
+code, out, _ = run_state(is_draft=False, payload_draft=False, gh_status=1)
+check("a failed state lookup fails the state job instead of reading as ready or draft", code != 0)
 
 os.environ.pop("LOOP_REVIEW_PROMPT", None)
 default_prompt = lr.render_prompt("full", run_checks=False)
