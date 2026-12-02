@@ -528,6 +528,9 @@ def no_review_reason(head):
     """Why head has no completed review, for the gate's failure. Says so when its review run stopped at the usage
     limit, which loop-review-retry re-runs after the reset, so the red gate does not read as a problem with the PR."""
     default = f"No completed review for {head[:7]} yet. The review run for this commit sets this check."
+    if os.environ.get("PR_DRAFT") == "true":
+        return (f"No completed review for {head[:7]} yet: the PR was a draft when this run started. Marking it ready "
+                f"runs the review, which sets this check.")
     if not os.environ.get("GITHUB_RUN_ID"):
         return default
     try:
