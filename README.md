@@ -106,9 +106,11 @@ What each repo does to come onto the toolchain file:
 - **hq**, **forge-skills-starter:** nothing (`none`).
 
 The review runs as two jobs. `review / reviewer` (read-only) runs `droid exec` and uploads its `result.json` as an
-artifact. `review / review`, the required check, holds the write token and never checks out PR code. It rebuilds the
-PR state and open threads from the API, posts the result, and gates. It fails when the run was cancelled or the
-reviewer job did not finish. This repo's own self-review is the exception: it tests the PR's version of the workflow
+artifact. It first checks the file the way `post` will (`loop_review.py validate`); a file that fails gets one
+rewrite by the reviewer, given the parser error, and the job fails if it still does not pass. `review / review`, the
+required check, holds the write token and never checks out PR code. It rebuilds the PR state and open threads from
+the API, posts the result, and gates. It fails when the run was cancelled or the reviewer job did not finish.
+This repo's own self-review is the exception: it tests the PR's version of the workflow
 and `review/` scripts, so on factory-loop PRs the write job runs the PR's code by design. The prompt includes the org rules from
 `plugins/crucible-loop/skills/engineering-standards/org-rules.md`, since the reviewer cannot read the private `hq`
 repo.

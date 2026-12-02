@@ -290,6 +290,7 @@ check("deeply nested result.json fails without a traceback", load("[" * 100000 +
 check("result.json that is not an object fails", load("[]")[0] == "exit")
 check("result.json whose findings is not a list fails", load({"findings": {"a": 1}})[0] == "exit")
 check("result.json that is not JSON fails", load("{")[0] == "exit")
+check("result.json with a trailing comma fails: post never repairs it", load('{"summary": "s",}')[0] == "exit")
 check("result.json past the size cap fails", load(" " * (lr.MAX_RESULT_BYTES + 1) + "{}")[0] == "exit")
 check("result.json with more findings than a review has fails",
       load({"findings": [{"path": "a.ts", "line": 1}] * (lr.MAX_FINDINGS + 1)})[0] == "exit")
@@ -539,7 +540,7 @@ check("the .factory-loop checkout leaves the workspace after its last use and be
       and reviewer_job.index("id: collect") < reviewer_job.index("mv .factory-loop")
       and reviewer_job.index("uses: ./.factory-loop/.github/actions/setup-toolchain")
       < reviewer_job.index("mv .factory-loop") < reviewer_job.index("- name: Review")
-      and 'python3 "$RUNNER_TEMP/factory-loop/review/usage_limit.py"' in reviewer_job
+      and 'bash "$RUNNER_TEMP/factory-loop/review/run_reviewer.sh"' in reviewer_job
       and "LOOP_STANDARDS: ${{ runner.temp }}/factory-loop/" in reviewer_job)
 
 os.environ.pop("LOOP_REVIEW_PROMPT", None)

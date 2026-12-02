@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `loop-review`'s reviewer job checks its `result.json` with `post`'s own rules (`loop_review.py validate`, run by
+  the new `review/run_reviewer.sh`) before uploading it. A file that fails, such as one with a trailing comma, gets
+  exactly one rewrite by the reviewer, given the parser error; if it still fails, the job fails with that error.
+  `post` stays strict and never repairs the file (factory-loop#70, seen on crucibledx/tundish#37).
+
 ## v0.8.1 - 2026-11-27
 
 - `loop-ci`'s quality, test and build jobs and `loop-mention`/`loop-implement` move the `.factory-loop`
