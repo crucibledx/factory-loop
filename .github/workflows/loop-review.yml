@@ -144,23 +144,15 @@ jobs:
         if: steps.collect.outputs.mode != 'gate'
         env:
           FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
+          REVIEW_MODEL: ${{ inputs.review_model }}
           EFFORT: ${{ inputs.reasoning_effort || (inputs.review_depth == 'shallow' && 'low' || 'medium') }}
           # The exec reads only .loop-review files; loop_review.py holds the token.
           GH_TOKEN: ''
         run: |
           curl -fsSL https://app.factory.ai/cli | sh
           export PATH="$HOME/.local/bin:$PATH"
-          log="$RUNNER_TEMP/droid-exec.log"
-          # set +e: keep droid's own exit status whether or not the shell has pipefail.
-          set +e
-          droid exec --auto medium -m "${{ inputs.review_model }}" -r "$EFFORT" -f "$LOOP_REVIEW_DIR/prompt.md" 2>&1 | tee "$log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -ne 0 ]; then
-            # A usage-limit stop is marked so it reads as one, and so loop-review-retry.yml re-runs it after the reset.
-            python3 "$RUNNER_TEMP/factory-loop/review/usage_limit.py" note "$log" || true
-            exit "$status"
-          fi
+          # Checks result.json the way post will; a file that fails gets one rewrite by the reviewer.
+          bash "$RUNNER_TEMP/factory-loop/review/run_reviewer.sh"
       - name: Upload the review
         if: steps.collect.outputs.mode != 'gate'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

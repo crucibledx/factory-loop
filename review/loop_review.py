@@ -5,6 +5,7 @@ Subcommands (all read GH_TOKEN, REPO=owner/name, PR=number and HEAD_SHA from the
   collect  write .loop-review/context.json, diff.patch and prompt.md; print the mode (full|followup|gate)
   post     read .loop-review/result.json, reply to/resolve earlier threads, post the review
   gate     exit 1 while unresolved reviewer threads with a blocking severity remain
+  validate check .loop-review/result.json exactly as post will (no token needed); exit 1 with the error if unusable
 
 post and gate run in a job that holds the write token but never checks out the PR's code. They take nothing from the
 review job except result.json, which they treat as untrusted: the PR state, the mode and the open threads come from the
@@ -608,8 +609,14 @@ def report(text):
             fh.write(text + "\n")
 
 
+def validate():
+    """The reviewer job's check of its own result.json, with post's exact rules: exits with the error when post would."""
+    load_result(f"{OUT}/result.json")
+    print("result.json is valid")
+
+
 if __name__ == "__main__":
-    commands = {"collect": collect, "post": post, "gate": gate}
+    commands = {"collect": collect, "post": post, "gate": gate, "validate": validate}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]]()

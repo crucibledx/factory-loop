@@ -198,14 +198,17 @@ for ln in lines[start:]:
     if ln.strip() and not ln.startswith(" " * 10):
         break
     body.append(ln[10:])
-step = "\n".join(body).replace("${{ inputs.review_model }}", "m")
+step = "\n".join(body)
 with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(f"{tmp}/bin")
     # The workflow moves the checkout to $RUNNER_TEMP before the Review step; usage_limit.py is read from there.
     os.makedirs(f"{tmp}/factory-loop")
     os.symlink(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "review")), f"{tmp}/factory-loop/review")
     open(f"{tmp}/bin/curl", "w").write("#!/bin/sh\n")
-    open(f"{tmp}/bin/droid", "w").write('#!/bin/sh\necho "$FAKE_OUT" >&2\nexit "$FAKE_STATUS"\n')
+    # A clean run leaves a valid result.json, which run_reviewer.sh checks before the step goes on.
+    open(f"{tmp}/bin/droid", "w").write('#!/bin/sh\necho "$FAKE_OUT" >&2\n[ "$FAKE_STATUS" = 0 ] && '
+                                        'echo \'{"summary": "ok"}\' > "$LOOP_REVIEW_DIR/result.json"\n'
+                                        'exit "$FAKE_STATUS"\n')
     os.chmod(f"{tmp}/bin/curl", 0o755)
     os.chmod(f"{tmp}/bin/droid", 0o755)
     open(f"{tmp}/step.sh", "w").write(step + "\necho STEP_DONE\n")
@@ -213,7 +216,8 @@ with tempfile.TemporaryDirectory() as tmp:
         results = {}
         for status, out in (("1", LOG), ("3", "Error: model not found"), ("0", "review written")):
             env = {**os.environ, "PATH": f"{tmp}/bin:" + os.environ["PATH"], "HOME": tmp, "RUNNER_TEMP": tmp,
-                   "LOOP_REVIEW_DIR": tmp, "FAKE_STATUS": status, "FAKE_OUT": out}
+                   "LOOP_REVIEW_DIR": tmp, "REVIEW_MODEL": "m", "EFFORT": "low", "FAKE_STATUS": status,
+                   "FAKE_OUT": out}
             env.pop("GITHUB_STEP_SUMMARY", None)
             done = subprocess.run([*shell, f"{tmp}/step.sh"], cwd=tmp, env=env, capture_output=True, text=True)
             results[status] = (done.returncode, done.stdout)
