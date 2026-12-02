@@ -30,8 +30,9 @@ jobs:
 
   # Required by the main-branch ruleset: fails while blocking review threads are unresolved.
   # Submitted reviews only re-check the gate (no model run).
-  # No draft condition here: loop-review skips drafts on the PR's state when it runs. The event payload's draft flag
-  # can be stale (a push racing `gh pr ready`, or a re-run), and skipping on it would leave the head unreviewed.
+  # No draft condition here: loop-review reads the PR's draft state when it runs, skips only the reviewer for a draft,
+  # and still runs the gate. The event payload's draft flag can be stale (a push racing `gh pr ready`, or a re-run),
+  # and skipping on it would leave the head unreviewed.
   review:
     if: contains(fromJSON('["pull_request","pull_request_review"]'), github.event_name)
     uses: crucibledx/factory-loop/.github/workflows/loop-review.yml@v0

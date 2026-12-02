@@ -14,7 +14,7 @@ permissions:
   checks: read
 
 jobs:
-  # loop-review skips drafts on the PR's state when it runs (see templates/repo crucible-loop.yml).
+  # No draft condition: loop-review handles drafts from the PR's state when it runs (see templates/repo crucible-loop.yml).
   review:
     uses: ./.github/workflows/loop-review.yml
     with:

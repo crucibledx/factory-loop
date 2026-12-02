@@ -207,6 +207,17 @@ code, out = gate_output([{"id": 200, "status": "in_progress"}])
 check("with no review run of the head at all, the plain message stays", code == 1 and "No completed review" in out)
 state["runs"], state["reviews"] = stopped, REVIEWED
 check("a review that lands after a usage-limit stop (the retry) passes the gate", exit_code(lr.gate) == 0)
+
+# Same head, draft then ready: the draft run's gate must never pass before the ready run's review lands.
+os.environ["PR_DRAFT"] = "true"
+code, out = gate_output([{"id": 200, "status": "in_progress"}])
+check("a draft run's gate on an unreviewed head fails and says the PR was a draft, not skipped or passed",
+      code == 1 and "the PR was a draft when this run started" in out)
+check("a draft run's gate waits for the ready run of the same head and passes only on its review",
+      gate_while(running, review_after=2) == 0 and clock["sleeps"] == 2)
+check("a draft run's gate fails when the ready run of the same head ends without a review",
+      gate_while(running, finish_after=2) == 1)
+del os.environ["PR_DRAFT"]
 state["reviews"] = []
 code, out = gate_output([{**stopped[0], "run_attempt": 10}, stopped[1]])
 check("a stop past the retry's attempt cap says to re-run it by hand", code == 1
@@ -552,8 +563,11 @@ check("no workflow decides on the payload's draft flag, so a stale payload canno
 check("the reviewer runs only when the state job read the PR as ready",
       "needs: state" in reviewer_job
       and "if: github.event_name == 'pull_request' && needs.state.outputs.draft == 'false'" in reviewer_job)
-check("the review job skips only a PR the state job read as a draft, and fails when the state job did not finish",
-      "needs: [state, reviewer]" in review_job and "always() && needs.state.outputs.draft != 'true' && (" in review_job
+check("the review job never skips a draft: its gate runs, told the PR was a draft, and it fails without the state",
+      "needs: [state, reviewer]" in review_job and "outputs.draft" not in review_job.split("runs-on:", 1)[0]
+      and "PR_DRAFT: ${{ needs.state.outputs.draft }}" in review_job
+      and "run: python3 .factory-loop/review/loop_review.py gate" in review_job.split("- name: Gate", 1)[1]
+      and "if:" not in review_job.split("- name: Gate", 1)[1]
       and "needs.state.result != 'success'" in review_job.split("- name: Check the reviewer finished", 1)[1]
       .split("run:", 1)[0])
 state_step = "\n".join(line.strip() for line in state_job.split("run: |\n", 1)[1].splitlines())
@@ -582,7 +596,7 @@ check("a stale draft payload on a PR already marked ready reads as ready, so it 
       code == 0 and out == "draft=false\n" and args.split() == ["pr", "view", "7", "--repo", "o/r", "--json",
                                                                  "isDraft", "--jq", ".isDraft"])
 code, out, _ = run_state(is_draft=True, payload_draft=False)
-check("a PR that is a draft when the run starts reads as a draft, so it is skipped", code == 0 and out == "draft=true\n")
+check("a PR that is a draft when the run starts reads as a draft, so the reviewer is skipped", code == 0 and out == "draft=true\n")
 code, out, _ = run_state(is_draft=False, payload_draft=False, gh_status=1)
 check("a failed state lookup fails the state job instead of reading as ready or draft", code != 0)
 

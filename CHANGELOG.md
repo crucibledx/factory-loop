@@ -5,7 +5,9 @@
 - `loop-review` decides whether a PR is a draft from the API when the run starts (new `state` job), not from the
   event payload. A payload that still said draft for a PR already marked ready, for example a push racing
   `gh pr ready`, skipped the reviewer, and re-running read the same payload, so the gate stayed red with no review
-  (factory-loop#69). The template's and the self-review's `review` jobs drop their payload draft condition; repos
+  (factory-loop#69). A draft skips only the reviewer; its `review / review` gate runs and fails while the head has no
+  review, so a draft snapshot gone stale can never land a skipped, passing check after the real review. The
+  template's and the self-review's `review` jobs drop their payload draft condition; repos
   with an existing `crucible-loop.yml` remove `&& !github.event.pull_request.draft` from its `review` job by hand.
 
 - `loop-review`'s reviewer job checks its `result.json` with `post`'s own rules (`loop_review.py validate`, run by

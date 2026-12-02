@@ -80,8 +80,10 @@ every lane, so the required checks stay `ci / quality`, `ci / test` (and `ci / b
 resolves). An input the caller sets overrides the declaration. `install.sh` keeps an existing `ci.yml`; replace it
 by hand.
 
-`loop-review` skips draft PRs itself: its `state` job reads the PR's draft state from the API when the run starts,
-not from the event payload, which can still say draft for a PR already marked ready. `install.sh` keeps an existing
+`loop-review` handles draft PRs itself: its `state` job reads the PR's draft state from the API when the run starts,
+not from the event payload, which can still say draft for a PR already marked ready. A draft gets no reviewer run, and
+its `review / review` gate still runs and fails while the head has no review; it is never skipped, since a skipped
+required check counts as passed. `install.sh` keeps an existing
 `crucible-loop.yml`; in a repo that already has one, remove `&& !github.event.pull_request.draft` from the
 `review` job's `if` by hand, or a stale payload still skips the review there.
 

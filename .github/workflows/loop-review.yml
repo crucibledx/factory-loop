@@ -192,11 +192,12 @@ jobs:
   # The check the rulesets require (review / review). It holds the write token and never checks out PR code; only
   # factory-loop's own self-review runs the PR's workflow and loop_ref, by design.
   # A skipped required check counts as passing, so it runs even when the run was cancelled (always()) and then fails,
-  # as it does when the state or reviewer job did not finish. It skips only a PR the state job read as a draft.
+  # as it does when the state or reviewer job did not finish. It never skips a draft either: the draft state read at
+  # the start can be stale by the time this check lands, so a draft's gate runs and fails while the head is unreviewed.
   review:
     needs: [state, reviewer]
     if: |
-      always() && needs.state.outputs.draft != 'true' && (
+      always() && (
         github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
       )
     runs-on: ubuntu-latest
@@ -216,6 +217,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       EVENT_NAME: ${{ github.event_name }}
       BLOCKING_SEVERITIES: ${{ inputs.blocking_severities }}
+      PR_DRAFT: ${{ needs.state.outputs.draft }}
     steps:
       # always(): in a cancelled run every other step is skipped, and a job whose steps all skip passes.
       - name: Check the reviewer finished
