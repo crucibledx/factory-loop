@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.9.0 - 2026-12-02
+
 - `loop-review` decides whether a PR is a draft from the API when the run starts (new `state` job), not from the
   event payload. A payload that still said draft for a PR already marked ready, for example a push racing
   `gh pr ready`, skipped the reviewer, and re-running read the same payload, so the gate stayed red with no review
