@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `implement-spec` merges `origin/main` into a PR only when GitHub reports a conflict (`DIRTY`) or `main` carries a
+  fix for a failing check, never only because the branch is `BEHIND`: each update dismisses Nazar's approval, turns
+  auto-merge off and re-runs the review. After a conflict merge, the agent reports that the PR needs Nazar's
+  re-approval (factory-loop#74).
+
 ## v0.9.0 - 2026-12-02
 
 - `loop-review` decides whether a PR is a draft from the API when the run starts (new `state` job), not from the
