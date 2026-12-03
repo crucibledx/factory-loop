@@ -6,6 +6,12 @@
   branch policy prohibits the merge" (`mergeStateStatus` can lag the policy), instead of failing the job. GitHub then
   merges once the policy is satisfied. Any other merge failure still fails the job (factory-loop#74, seen on
   crucibledx/ember#58).
+
+- `loop-spec-merged` drops the `LOOP_GH_TOKEN` fallback: the spec dispatch gets its token only from the
+  `crucible-smith` app (`SMITH_CLIENT_ID` variable and `SMITH_PRIVATE_KEY` secret), as every recent run already did.
+  The `LOOP_GH_TOKEN` secret stays declared but is ignored, so a caller that still passes it explicitly keeps
+  validating on `v0`; the declaration goes in `v1` (factory-loop#75).
+
 ## v0.9.0 - 2026-12-02
 
 - `loop-review` decides whether a PR is a draft from the API when the run starts (new `state` job), not from the
