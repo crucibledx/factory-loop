@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.9.1 - 2026-12-03
+
 - `loop-review`'s `review / review` gate still runs when its run was cancelled or its state or reviewer job did not
   finish. It passes only if the head commit already has a review from another run and no blocking threads, and
   otherwise fails as before. Re-running a stale draft-open run of a reviewed head, as the old "Re-run the failed
