@@ -532,19 +532,23 @@ def no_review_reason(head):
     """Why head has no completed review, for the gate's failure. Says so when its review run stopped at the usage
     limit, which loop-review-retry re-runs after the reset, so the red gate does not read as a problem with the PR.
     When this run's own reviewer did not finish (REVIEW_RUN_FINISHED=false), this run counts as a review run of head
-    too, so the advice names the newest run of head: re-running an older one cannot review it."""
+    too, so the advice names the newest run of head: re-running an older one cannot review it. A run that read the PR
+    as a draft says so, unless a newer run of head exists: the PR was marked ready since, and that run decides."""
     default = f"No completed review for {head[:7]} yet. The review run for this commit sets this check."
-    if os.environ.get("PR_DRAFT") == "true":
-        return (f"No completed review for {head[:7]} yet: the PR was a draft when this run started. Marking it ready "
-                f"runs the review, which sets this check.")
+    draft = os.environ.get("PR_DRAFT") == "true"
+    if draft:
+        default = (f"No completed review for {head[:7]} yet: the PR was a draft when this run started. Marking it "
+                   f"ready runs the review, which sets this check.")
     if not os.environ.get("GITHUB_RUN_ID"):
         return default
-    unfinished = os.environ.get("REVIEW_RUN_FINISHED") == "false"
+    unfinished = os.environ.get("REVIEW_RUN_FINISHED") == "false" and not draft
     try:
         # Imported here: usage_limit imports this module.
         from usage_limit import MAX_ATTEMPTS, fmt, limit_stop
         own = own_run()
         runs = review_runs(own["workflow_id"], head)
+        if draft:
+            runs = [r for r in runs if r["id"] > own["id"]]
         if unfinished and own.get("event") == "pull_request":
             # This run's reviewer has ended (the gate needs it), even though the run itself is still going.
             ended = os.environ.get("REVIEWER_RESULT") or "unknown"

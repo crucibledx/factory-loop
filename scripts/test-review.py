@@ -259,6 +259,16 @@ code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failu
 check("a gate-only run whose state job failed is not counted as a review run of the head",
       code == 1 and "runs/100" in out and "this run's review" not in out)
 del state["own_event"]
+# A cancelled draft-open run keeps its draft snapshot after the PR was marked ready.
+os.environ["PR_DRAFT"] = "true"
+code, out = gate_output([{**NEWER, "conclusion": "failure"}, {"id": 200, "status": "in_progress"}])
+check("a cancelled draft run of a head whose newer ready run failed names that run, not the draft advice",
+      code == 1 and "runs/300" in out and "was a draft" not in out and "this run's review" not in out)
+code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failure", "html_url": URL},
+                         {"id": 200, "status": "in_progress"}])
+check("a cancelled draft run with only older runs of the head keeps the draft advice",
+      code == 1 and "the PR was a draft when this run started" in out and "runs/100" not in out)
+del os.environ["PR_DRAFT"]
 for name in ("REVIEW_RUN_FINISHED", "STATE_RESULT", "REVIEWER_RESULT"):
     del os.environ[name]
 del os.environ["GITHUB_RUN_ID"]
