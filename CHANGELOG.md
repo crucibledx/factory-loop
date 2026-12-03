@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `loop-automerge` turns on auto-merge when GitHub refuses its direct merge of an approved, mergeable PR with "the base
+  branch policy prohibits the merge" (`mergeStateStatus` can lag the policy), instead of failing the job. GitHub then
+  merges once the policy is satisfied. Any other merge failure still fails the job (factory-loop#74, seen on
+  crucibledx/ember#58).
 ## v0.9.0 - 2026-12-02
 
 - `loop-review` decides whether a PR is a draft from the API when the run starts (new `state` job), not from the
