@@ -6,7 +6,8 @@ name: Loop / review
 #   (pull_request_review_comment and pull_request_review_thread don't count for required checks.)
 # The check fails while reviewer threads with a blocking severity stay unresolved, or while the head commit has no
 # completed review, so a ruleset can require it. A gate-only run waits for a review run of the same commit that is
-# still in progress, so it reports that review's verdict instead of a stale failure.
+# still in progress, so it reports that review's verdict instead of a stale failure. A run whose reviewer did not
+# finish still gates on the head's existing review, so re-running a stale run cannot turn a reviewed head red.
 # The reviewer job (review / reviewer) runs the model, and with run_checks the PR's code, with read-only permissions.
 # The review job posts its result.json and gates with the write token, rebuilding the PR state from the API.
 # When the Factory usage limit stops the reviewer, its Review step says so (with the reset time) instead of looking like
@@ -191,9 +192,11 @@ jobs:
 
   # The check the rulesets require (review / review). It holds the write token and never checks out PR code; only
   # factory-loop's own self-review runs the PR's workflow and loop_ref, by design.
-  # A skipped required check counts as passing, so it runs even when the run was cancelled (always()) and then fails,
-  # as it does when the state or reviewer job did not finish. It never skips a draft either: the draft state read at
-  # the start can be stale by the time this check lands, so a draft's gate runs and fails while the head is unreviewed.
+  # A skipped required check counts as passing, so it runs even when the run was cancelled (always()). When the run was
+  # cancelled or the state or reviewer job did not finish, the gate passes only if the head already has a review (from
+  # another run of the same commit) and no blocking threads, else it fails: re-running a stale run of a reviewed head
+  # must not turn the check red. It never skips a draft either: the draft state read at the start can be stale by the
+  # time this check lands, so a draft's gate runs and fails while the head is unreviewed.
   review:
     needs: [state, reviewer]
     if: |
@@ -218,18 +221,18 @@ jobs:
       EVENT_NAME: ${{ github.event_name }}
       BLOCKING_SEVERITIES: ${{ inputs.blocking_severities }}
       PR_DRAFT: ${{ needs.state.outputs.draft }}
+      STATE_RESULT: ${{ needs.state.result }}
+      REVIEWER_RESULT: ${{ needs.reviewer.result }}
     steps:
-      # always(): in a cancelled run every other step is skipped, and a job whose steps all skip passes.
+      # always() here, on the checkout and on the Gate: in a cancelled run every step without it is skipped, and a job
+      # whose steps all skip passes. The gate still runs: another run may already have reviewed this head.
       - name: Check the reviewer finished
         if: >-
           always() && (cancelled() || needs.state.result != 'success' ||
           (needs.reviewer.result != 'success' && needs.reviewer.result != 'skipped'))
-        env:
-          STATE: ${{ needs.state.result }}
-          RESULT: ${{ needs.reviewer.result }}
         run: |
-          echo "::error title=No review::The run was cancelled, or the state job ended as ${STATE} or the reviewer job as ${RESULT}, so this commit has no review. Re-run the failed jobs; a usage-limit stop is re-run after the reset."
-          exit 1
+          echo "::warning title=Review did not finish::The run was cancelled, or the state job ended as ${STATE_RESULT} or the reviewer job as ${REVIEWER_RESULT}. The gate passes only if ${HEAD_SHA::7} already has a review."
+          echo "REVIEW_RUN_FINISHED=false" >> "$GITHUB_ENV"
       # Before the checkout, which cleans its path, so nothing the download writes can stand in for loop_review.py.
       # A re-run of this job alone can outlive the artifact; post then needs it only if the head is still unreviewed.
       - name: Download the review
@@ -240,6 +243,7 @@ jobs:
           name: loop-review-result
           path: ${{ runner.temp }}/loop-review
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always()
         with:
           repository: crucibledx/factory-loop
           ref: ${{ inputs.loop_ref }}
@@ -250,5 +254,7 @@ jobs:
         env:
           LOOP_REVIEW_DIR: ${{ runner.temp }}/loop-review
         run: python3 .factory-loop/review/loop_review.py post
+      # A failed Post review still fails the job; the Gate then only adds the thread count.
       - name: Gate
+        if: always()
         run: python3 .factory-loop/review/loop_review.py gate

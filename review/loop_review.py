@@ -520,23 +520,37 @@ def review_run_active(workflow_id, head):
     return any(r["status"] != "completed" for r in review_runs(workflow_id, head))
 
 
+def own_run():
+    return request("GET", f"/repos/{env('REPO')}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+
+
 def own_workflow_id():
-    return request("GET", f"/repos/{env('REPO')}/actions/runs/{os.environ['GITHUB_RUN_ID']}")["workflow_id"]
+    return own_run()["workflow_id"]
 
 
 def no_review_reason(head):
     """Why head has no completed review, for the gate's failure. Says so when its review run stopped at the usage
-    limit, which loop-review-retry re-runs after the reset, so the red gate does not read as a problem with the PR."""
+    limit, which loop-review-retry re-runs after the reset, so the red gate does not read as a problem with the PR.
+    When this run's own reviewer did not finish (REVIEW_RUN_FINISHED=false), this run counts as a review run of head
+    too, so the advice names the newest run of head: re-running an older one cannot review it."""
     default = f"No completed review for {head[:7]} yet. The review run for this commit sets this check."
     if os.environ.get("PR_DRAFT") == "true":
         return (f"No completed review for {head[:7]} yet: the PR was a draft when this run started. Marking it ready "
                 f"runs the review, which sets this check.")
     if not os.environ.get("GITHUB_RUN_ID"):
         return default
+    unfinished = os.environ.get("REVIEW_RUN_FINISHED") == "false"
     try:
         # Imported here: usage_limit imports this module.
         from usage_limit import MAX_ATTEMPTS, fmt, limit_stop
-        latest = next(iter(review_runs(own_workflow_id(), head)), None)
+        own = own_run()
+        runs = review_runs(own["workflow_id"], head)
+        if unfinished and own.get("event") == "pull_request":
+            # This run's reviewer has ended (the gate needs it), even though the run itself is still going.
+            ended = os.environ.get("REVIEWER_RESULT") or "unknown"
+            runs = sorted(runs + [{**own, "status": "completed", "conclusion": ended}],
+                          key=lambda r: r["id"], reverse=True)
+        latest = next(iter(runs), None)
         if not latest or latest["status"] != "completed":
             return default
         job, reset = limit_stop(env("REPO"), latest["id"])
@@ -545,6 +559,10 @@ def no_review_reason(head):
         return default
     where = latest.get("html_url") or f"run {latest['id']}"
     by_hand = "Re-run that run's `review / reviewer` job (or its failed jobs)."
+    if unfinished and str(latest["id"]) == os.environ["GITHUB_RUN_ID"] and not job:
+        return (f"No completed review for {head[:7]}: this run's review did not finish (state job "
+                f"{os.environ.get('STATE_RESULT') or 'unknown'}, reviewer job {latest['conclusion']}; {where}). It is "
+                f"the newest review run of {head[:7]}, so re-run its failed jobs.")
     if job:
         if latest.get("run_attempt", 1) >= MAX_ATTEMPTS:
             return (f"Review stopped at the usage limit after {MAX_ATTEMPTS} attempts, so it is not re-run again "

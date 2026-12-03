@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `loop-review`'s `review / review` gate still runs when its run was cancelled or its state or reviewer job did not
+  finish. It passes only if the head commit already has a review from another run and no blocking threads, and
+  otherwise fails as before. Re-running a stale draft-open run of a reviewed head, as the old "Re-run the failed
+  jobs" advice said, turned the required check red (seen on factory-loop#76). The failure now names the newest
+  review run of the commit, this run only when it is the newest (factory-loop#79).
+
 - `loop-spec-merged` drops the `LOOP_GH_TOKEN` fallback: the spec dispatch gets its token only from the
   `crucible-smith` app (`SMITH_CLIENT_ID` variable and `SMITH_PRIVATE_KEY` secret), as every recent run already did.
   The `LOOP_GH_TOKEN` secret stays declared but is ignored, so a caller that still passes it explicitly keeps
