@@ -79,6 +79,26 @@ with tempfile.TemporaryDirectory() as tmp:
     with redirect_stdout(out):
         code = exit_code(lambda: ul.note(f"{tmp}/missing.log"))
     check("note never fails the step itself", code == 0 and "cannot read" in out.getvalue())
+
+    # What droid exec 1.12 prints when the model tries an action above its --auto level.
+    BLOCKED_LOG = ("Error during droid execution: Exec ended early: insufficient permission to proceed. Re-run with "
+                   "--auto medium or --auto high. For destructive commands, use --skip-permissions-unsafe.\n")
+    open(log_path, "w").write("reading the diff\n" + BLOCKED_LOG)
+    os.environ["LOOP_REVIEW_AUTO"] = "low"
+    out = io.StringIO()
+    with redirect_stdout(out):
+        ul.note(log_path)
+    check("note marks an exec stopped at a blocked action, names the level, and says it is not a verdict",
+          out.getvalue().startswith(f"::error title={ul.BLOCKED_TITLE}::") and "--auto low blocks" in out.getvalue()
+          and "never builds, tests or package scripts" in out.getvalue() and "not a review verdict" in out.getvalue()
+          and ul.TITLE not in out.getvalue() and f"### {ul.BLOCKED_TITLE}" in open(summary).read())
+    open(log_path, "w").write("Finding: the CLI said\n> " + BLOCKED_LOG + "Error: model not found\n")
+    out = io.StringIO()
+    with redirect_stdout(out):
+        ul.note(log_path)
+    check("a quoted blocked-action error before another CLI error is not marked",
+          not ul.blocked("> " + BLOCKED_LOG + "Error during droid execution: 500 x\n") and out.getvalue() == "")
+    del os.environ["LOOP_REVIEW_AUTO"]
     del os.environ["GITHUB_STEP_SUMMARY"]
 
 HEAD, NEW = "a" * 40, "b" * 40
@@ -114,6 +134,9 @@ RUNS["o/live"].append(run(14))
 # run 15 has the split jobs, but its reviewer failed for another reason: neither job is re-run
 JOBS[15] = ("failure", GATE_FAIL)
 RUNS["o/live"].append(run(15))
+# run 16's reviewer stopped at a blocked action: the sweep leaves it alone
+JOBS[16] = ("failure", [{"title": ul.BLOCKED_TITLE, "message": "The reviewer tried an action ..."}])
+RUNS["o/live"].append(run(16))
 FILLER_JOBS = [{"id": 900 + i, "name": f"build / shard {i}", "conclusion": "success"} for i in range(100)]
 FILLER_NOTES = [{"title": "", "message": f"warning {i}"} for i in range(100)]
 calls = []
@@ -176,6 +199,9 @@ check("only the review job is re-run, not the run's other failed jobs",
       all(p.startswith("/repos/o/live/actions/jobs/2") and p.endswith("/rerun") for m, p in calls if m == "POST"))
 check("a run before its reset waits", "run 2 (aaaaaaa): waiting for the reset at 2026-11-26T18:44Z" in report)
 check("a review that failed for another reason is left alone", "run 3 " not in report and "run 8 " not in report)
+check("a review stopped at a blocked action is not re-run by the sweep", 16 not in reruns and "run 16 " not in report)
+check("blocked_stop finds the marked review job, and only that one",
+      ul.blocked_stop("o/live", 16)["id"] == 216 and ul.blocked_stop("o/live", 2) is None)
 check("a newer head, a draft, a closed PR, or no PR is skipped",
       all(any(f"run {r} " in ln and ln.endswith("skipped") for ln in report.splitlines()) for r in (4, 7, 9, 10)))
 check("attempts are capped", f"after {ul.MAX_ATTEMPTS} attempts" in report)
@@ -214,7 +240,9 @@ with tempfile.TemporaryDirectory() as tmp:
     open(f"{tmp}/step.sh", "w").write(step + "\necho STEP_DONE\n")
     for shell in (["bash", "-e"], ["bash", "-eo", "pipefail"]):
         results = {}
-        for status, out in (("1", LOG), ("3", "Error: model not found"), ("0", "review written")):
+        for status, out in (("1", LOG), ("3", "Error: model not found"), ("0", "review written"),
+                            ("4", "Error during droid execution: Exec ended early: insufficient permission to "
+                                  "proceed.")):
             env = {**os.environ, "PATH": f"{tmp}/bin:" + os.environ["PATH"], "HOME": tmp, "RUNNER_TEMP": tmp,
                    "LOOP_REVIEW_DIR": tmp, "REVIEW_MODEL": "m", "EFFORT": "low", "FAKE_STATUS": status,
                    "FAKE_OUT": out}
@@ -227,5 +255,8 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"{name}: another failure keeps droid's status without the annotation",
               results["3"][0] == 3 and "::error" not in results["3"][1])
         check(f"{name}: a clean review goes on", results["0"][0] == 0 and "STEP_DONE" in results["0"][1])
+        check(f"{name}: a stop at a blocked action keeps droid's status and is annotated with the --auto level",
+              results["4"][0] == 4 and f"::error title={ul.BLOCKED_TITLE}::" in results["4"][1]
+              and "--auto low blocks" in results["4"][1])
 
 sys.exit(1 if failures else 0)

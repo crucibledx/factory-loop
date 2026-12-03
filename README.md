@@ -87,10 +87,15 @@ required check counts as passed. `install.sh` keeps an existing
 `crucible-loop.yml`; in a repo that already has one, remove `&& !github.event.pull_request.draft` from the
 `review` job's `if` by hand, or a stale payload still skips the review there.
 
-`loop-review` reviews without running the repo's code by default. With `run_checks: true` in the caller's `review` job,
-it sets up the repo's toolchain from `.factory/toolchain.json` or the inferred stack (Bun and the dependencies for a
-Bun repo, Go with modules and golangci-lint for a Go repo, Bun and Git LFS objects for an assets repo, without
-lifecycle scripts) and `actionlint` (when the loop contract lists it), and the reviewer runs the loop contract's checks. The prompt names the resolved stack and commands. That runs PR code in the `review / reviewer` job. That job has no
+`loop-review` reviews without running the repo's code by default: the reviewer runs `droid exec --auto low`, which
+lets it read files, run read-only commands such as `git diff` and `grep`, and write its result, and blocks builds,
+tests and package scripts. If it tries a blocked command anyway, it stops without a review; the `review / reviewer`
+job fails with a "Review blocked an action" annotation and the `review / review` gate says the run stopped at a
+blocked action, which is not a review verdict. With `run_checks: true` in the caller's `review` job, it sets up the
+repo's toolchain from `.factory/toolchain.json` or the inferred stack (Bun and the dependencies for a Bun repo, Go with
+modules and golangci-lint for a Go repo, Bun and Git LFS objects for an assets repo, without lifecycle scripts) and
+`actionlint` (when the loop contract lists it), and the reviewer runs the loop contract's checks under `--auto medium`.
+The prompt names the resolved stack and commands. That runs PR code in the `review / reviewer` job. That job has no
 write token, but it holds `FACTORY_API_KEY` and writes the `result.json` that the `review / review` job posts and
 gates on, so turn it on only in repos where every PR author is trusted.
 

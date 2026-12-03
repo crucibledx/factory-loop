@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `loop-review`'s reviewer runs `droid exec --auto low` unless the caller sets `run_checks: true` (then `--auto
+  medium`, as before). Without `run_checks` the reviewer never had to run repository code, and `--auto low` now
+  enforces that: a prompt injection in a PR can no longer get a build, test or package script run in the job that
+  holds `FACTORY_API_KEY`. A reviewer that tries a blocked command stops without a review; the reviewer job gets a
+  "Review blocked an action" annotation, the gate's failure says it is not a review verdict, and the usage-limit
+  retry never re-runs it (factory-loop#37).
+
 ## v0.9.1 - 2026-12-03
 
 - `loop-review`'s `review / review` gate still runs when its run was cancelled or its state or reviewer job did not

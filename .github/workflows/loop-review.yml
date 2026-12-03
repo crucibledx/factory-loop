@@ -44,10 +44,10 @@ on:
       run_checks:
         description: >-
           Resolve the repo's toolchain (.factory/toolchain.json, else Bun or Go inferred from its files) and install
-          it without running repository code, then let the reviewer run the resolved loop-contract checks. This runs
-          PR code in the reviewer job, which
-          has no write token but holds FACTORY_API_KEY and writes the result the gate acts on, so enable it only where
-          every PR author is trusted.
+          it without running repository code, then let the reviewer run the resolved loop-contract checks (droid exec
+          --auto medium; without run_checks it runs --auto low, which blocks builds, tests and package scripts). This
+          runs PR code in the reviewer job, which has no write token but holds FACTORY_API_KEY and writes the result
+          the gate acts on, so enable it only where every PR author is trusted.
         type: boolean
         default: false
     secrets:
@@ -170,6 +170,8 @@ jobs:
           FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
           REVIEW_MODEL: ${{ inputs.review_model }}
           EFFORT: ${{ inputs.reasoning_effort || (inputs.review_depth == 'shallow' && 'low' || 'medium') }}
+          # Picks the exec's --auto level: low without run_checks, medium with it.
+          LOOP_RUN_CHECKS: ${{ inputs.run_checks }}
           # The exec reads only .loop-review files; loop_review.py holds the token.
           GH_TOKEN: ''
         run: |
