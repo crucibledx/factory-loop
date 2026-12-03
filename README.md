@@ -125,7 +125,6 @@ Secrets, set once:
   App, used when a merged spec creates `loop:implement` issues in other repos. Set them on the repos that hold specs,
   and on this repo for `loop-review-retry` (see below); for a private repo on
   the GitHub Free plan (`hq`), they must be repo-level, since org variables and secrets don't reach it.
-  `LOOP_GH_TOKEN` (fine-grained token, Issues read/write) still works as a fallback when the variable is not set.
 
 The Factory Droid GitHub App must be installed on the org; workflows authenticate through it.
 
