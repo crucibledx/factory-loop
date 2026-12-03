@@ -6,6 +6,9 @@ on:
       SMITH_PRIVATE_KEY:
         description: Private key of the crucible-smith GitHub App (its client ID is the SMITH_CLIENT_ID variable)
         required: false
+      LOOP_GH_TOKEN:
+        description: Ignored. Kept so callers that still pass it explicitly validate on v0; removed in v1
+        required: false
 
 jobs:
   dispatch:
