@@ -235,6 +235,16 @@ state["notes"] = {30: [{"title": "", "message": "Process completed with exit cod
 code, out = gate_output([OTHER, stopped[0], stopped[1]])
 check("the newest review run decides: a later usage-limit stop after a plain failure",
       code == 1 and "Review stopped at the usage limit" in out and "runs/150" in out)
+# factory-loop#37: at --auto low the exec stops when the model tries a blocked action; run_reviewer.sh marks it.
+BLOCKED_NOTE = [{"title": "Review blocked an action", "message": "The reviewer tried an action ..."}]
+state.update({"jobs": [{"id": 30, "name": "review / reviewer", "conclusion": "failure"}], "notes": {30: BLOCKED_NOTE}})
+code, out = gate_output(stopped)
+check("a review run stopped at a blocked action fails the gate and says so, not as a verdict or a usage limit",
+      code == 1 and "its reviewer tried an action that its permissions block" in out and URL in out
+      and "not a review verdict" in out and "`review / reviewer` job" in out and "usage limit" not in out)
+state["notes"] = {30: LIMIT_NOTE + BLOCKED_NOTE}
+code, out = gate_output(stopped)
+check("a usage-limit mark wins over a blocked-action mark", code == 1 and "Review stopped at the usage limit" in out)
 state.update({"jobs": [], "notes": {}})
 
 # factory-loop#76: a stale draft-open run of a reviewed head was re-run; its reviewer ended cancelled again.
@@ -259,6 +269,15 @@ code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failu
 check("a gate-only run whose state job failed is not counted as a review run of the head",
       code == 1 and "runs/100" in out and "this run's review" not in out)
 del state["own_event"]
+os.environ["REVIEWER_RESULT"] = "failure"
+state.update({"jobs": {200: [{"id": 40, "name": "review / reviewer", "conclusion": "failure"}]},
+              "notes": {40: BLOCKED_NOTE}})
+code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failure", "html_url": URL},
+                         {"id": 200, "status": "in_progress"}])
+check("this run's own reviewer stopped at a blocked action: the gate says so and names this run",
+      code == 1 and "its reviewer tried an action that its permissions block" in out and "runs/200" in out)
+state.update({"jobs": [], "notes": {}})
+os.environ["REVIEWER_RESULT"] = "cancelled"
 # A cancelled draft-open run keeps its draft snapshot after the PR was marked ready.
 os.environ["PR_DRAFT"] = "true"
 code, out = gate_output([{**NEWER, "conclusion": "failure"}, {"id": 200, "status": "in_progress"}])
@@ -592,6 +611,9 @@ check("the .factory-loop checkout leaves the workspace after its last use and be
       < reviewer_job.index("mv .factory-loop") < reviewer_job.index("- name: Review")
       and 'bash "$RUNNER_TEMP/factory-loop/review/run_reviewer.sh"' in reviewer_job
       and "LOOP_STANDARDS: ${{ runner.temp }}/factory-loop/" in reviewer_job)
+review_step = reviewer_job.split("- name: Review\n", 1)[1].split("\n      - ", 1)[0]
+check("the Review step hands run_checks to run_reviewer.sh, which picks --auto low or medium from it",
+      "LOOP_RUN_CHECKS: ${{ inputs.run_checks }}" in review_step.split("run: |", 1)[0])
 
 # Drafts are decided from the PR's state when the run starts, never from the event payload, which can be stale.
 state_job = workflow.split("\n  state:\n", 1)[1].split("\n  reviewer:\n", 1)[0]

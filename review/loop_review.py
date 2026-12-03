@@ -544,7 +544,7 @@ def no_review_reason(head):
     unfinished = os.environ.get("REVIEW_RUN_FINISHED") == "false" and not draft
     try:
         # Imported here: usage_limit imports this module.
-        from usage_limit import MAX_ATTEMPTS, fmt, limit_stop
+        from usage_limit import MAX_ATTEMPTS, blocked_stop, fmt, limit_stop
         own = own_run()
         runs = review_runs(own["workflow_id"], head)
         if draft:
@@ -558,11 +558,16 @@ def no_review_reason(head):
         if not latest or latest["status"] != "completed":
             return default
         job, reset = limit_stop(env("REPO"), latest["id"])
+        stopped_at_action = not job and blocked_stop(env("REPO"), latest["id"])
     except (ImportError, RuntimeError, KeyError, TypeError, ValueError) as err:
         print(f"cannot look up why the review run stopped: {err!r}"[:300])
         return default
     where = latest.get("html_url") or f"run {latest['id']}"
     by_hand = "Re-run that run's `review / reviewer` job (or its failed jobs)."
+    if stopped_at_action:
+        return (f"No completed review for {head[:7]}: its reviewer tried an action that its permissions block, so it "
+                f"stopped without a review ({where}). This is not a review verdict. {by_hand} If it stops the same "
+                f"way again, the reviewer log shows the action.")
     if unfinished and str(latest["id"]) == os.environ["GITHUB_RUN_ID"] and not job:
         return (f"No completed review for {head[:7]}: this run's review did not finish (state job "
                 f"{os.environ.get('STATE_RESULT') or 'unknown'}, reviewer job {latest['conclusion']}; {where}). It is "

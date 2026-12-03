@@ -3,7 +3,8 @@
 
 Subcommands:
   note LOG  after a failed `droid exec`: if LOG shows the usage limit, annotate the job ("Review usage limit") with
-            the reset time and write it to the job summary. Exits 0 either way; the caller keeps the step red.
+            the reset time and write it to the job summary; if it shows the exec stopped at an action its autonomy
+            level blocks, annotate that ("Review blocked an action"). Exits 0 either way; the caller keeps the step red.
   retry     scheduled sweep (GH_TOKEN of an app installed on the org): re-run review jobs that stopped at the usage
             limit once their reset time has passed, while the PR is open, not a draft, and still at the same head.
 """
@@ -16,10 +17,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_review import report, request  # noqa: E402
 
 TITLE = "Review usage limit"
+BLOCKED_TITLE = "Review blocked an action"
 # The log also holds the reviewer's output, which may quote a CLI error; the CLI's own error that ended the exec is
 # the last one, so only that line is classified.
 CLI_ERROR = re.compile(r"^\s*Error during droid execution:", re.IGNORECASE)
 LIMIT_ERROR = re.compile(r"^\s*Error during droid execution: 402\b.*usage limit", re.IGNORECASE)
+# What droid exec 1.12 prints when the model tries an action above its --auto level.
+BLOCKED_ERROR = re.compile(r"^\s*Error during droid execution:.*insufficient permission", re.IGNORECASE)
 RESETS_IN = re.compile(r"resets in ((?:\s*\d+\s*(?:d|h|min|m|s)\b)+)", re.IGNORECASE)
 RESETS_AT = re.compile(r"resets at (\d{4}-\d\d-\d\dT\d\d:\d\dZ)")
 UNITS = {"d": 86400, "h": 3600, "min": 60, "m": 60, "s": 1}
@@ -33,9 +37,19 @@ def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def last_cli_error(log_text):
+    return next((ln for ln in reversed(log_text.splitlines()) if CLI_ERROR.search(ln)), None)
+
+
+def blocked(log_text):
+    """Whether the exec ended because the model tried an action its --auto level blocks."""
+    line = last_cli_error(log_text)
+    return bool(line and BLOCKED_ERROR.search(line))
+
+
 def limit_reset(log_text, now):
     """(hit, reset) for a droid exec log: hit is True on a 402 usage-limit error; reset is when it lifts, or None."""
-    line = next((ln for ln in reversed(log_text.splitlines()) if CLI_ERROR.search(ln)), None)
+    line = last_cli_error(log_text)
     if line is None or not LIMIT_ERROR.search(line):
         return False, None
     found = RESETS_IN.search(line)
@@ -58,18 +72,29 @@ def note(log_path):
     except OSError as err:
         print(f"cannot read {log_path}: {err}")
         return
+    if blocked(log_text):
+        auto = os.environ.get("LOOP_REVIEW_AUTO") or "unknown"
+        allowed = (" (a review without run_checks may read files and run read-only commands, never builds, tests or "
+                   "package scripts)" if auto == "low" else "")
+        annotate(BLOCKED_TITLE, f"The reviewer tried an action that droid exec --auto {auto} blocks{allowed}, so the "
+                                f"exec stopped and this commit has no review. This is not a review verdict. Re-run "
+                                f"this job; if it stops the same way again, the reviewer log shows the action.")
+        return
     hit, reset = limit_reset(log_text, utcnow())
     if not hit:
         return
     when = f"The limit resets at {fmt(reset)}." if reset else "The reset time was not reported."
-    message = (f"The Factory usage limit stopped the reviewer, so this commit has no review yet. This is not a review "
-               f"verdict. {when} The scheduled review retry re-runs this job after the reset; re-run it by hand to "
-               f"go sooner.")
-    print(f"::error title={TITLE}::{message}")
+    annotate(TITLE, f"The Factory usage limit stopped the reviewer, so this commit has no review yet. This is not a "
+                    f"review verdict. {when} The scheduled review retry re-runs this job after the reset; re-run it "
+                    f"by hand to go sooner.")
+
+
+def annotate(title, message):
+    print(f"::error title={title}::{message}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
-            fh.write(f"### {TITLE}\n\n{message}\n")
+            fh.write(f"### {title}\n\n{message}\n")
 
 
 def paged(path, key):
@@ -84,29 +109,44 @@ def paged(path, key):
         page += 1
 
 
+def annotation(repo, job_id, title):
+    """The job's first annotation with this title, or None."""
+    return next((a for a in paged(f"/repos/{repo}/check-runs/{job_id}/annotations", None) if a.get("title") == title),
+                None)
+
+
 def stopped_at_limit(repo, job_id):
     """(stopped, reset) from the job's annotations: whether `note` marked it, and the reset time it reported."""
-    for annotation in paged(f"/repos/{repo}/check-runs/{job_id}/annotations", None):
-        if annotation.get("title") == TITLE:
-            found = RESETS_AT.search(annotation.get("message") or "")
-            if not found:
-                return True, None
-            return True, datetime.datetime.strptime(found.group(1), "%Y-%m-%dT%H:%MZ").replace(
-                tzinfo=datetime.timezone.utc)
-    return False, None
+    found = annotation(repo, job_id, TITLE)
+    if not found:
+        return False, None
+    at = RESETS_AT.search(found.get("message") or "")
+    if not at:
+        return True, None
+    return True, datetime.datetime.strptime(at.group(1), "%Y-%m-%dT%H:%MZ").replace(tzinfo=datetime.timezone.utc)
+
+
+def failed_review_jobs(repo, run_id):
+    """The run's failed review jobs in its latest attempt, the reviewer first."""
+    jobs = paged(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest", "jobs")
+    failed = [j for j in jobs if j["name"].split(" / ")[-1] in REVIEW_JOBS and j["conclusion"] == "failure"]
+    return sorted(failed, key=lambda j: REVIEW_JOBS.index(j["name"].split(" / ")[-1]))
 
 
 def limit_stop(repo, run_id):
     """(job, reset) for the review job of the run's latest attempt that `note` marked as a usage-limit stop, else
     (None, None)."""
-    jobs = paged(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest", "jobs")
-    failed = [j for j in jobs if j["name"].split(" / ")[-1] in REVIEW_JOBS and j["conclusion"] == "failure"]
-    failed.sort(key=lambda j: REVIEW_JOBS.index(j["name"].split(" / ")[-1]))
-    for job in failed:
+    for job in failed_review_jobs(repo, run_id):
         stopped, reset = stopped_at_limit(repo, job["id"])
         if stopped:
             return job, reset
     return None, None
+
+
+def blocked_stop(repo, run_id):
+    """The review job of the run's latest attempt that `note` marked as stopped at a blocked action, else None. Never
+    re-run by the retry sweep: a re-run is a decision for whoever reads the log."""
+    return next((job for job in failed_review_jobs(repo, run_id) if annotation(repo, job["id"], BLOCKED_TITLE)), None)
 
 
 def retry_run(repo, run, now):
