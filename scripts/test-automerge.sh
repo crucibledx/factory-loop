@@ -9,7 +9,7 @@ mkdir "$tmp/bin"
 # STUB_PR: head, auto-merge on, eligible, then "login state commit" lines. STUB_MERGE_STATE: mergeStateStatus.
 # STUB_RULES / STUB_PROTECTION: required checks ("req" lines). STUB_RUNS / STUB_STATUSES: checks on commit abc only,
 # so a lookup of any other commit is an unexpected call. STUB_HEAD_NOW: the head re-read right before merging.
-# STUB_FAIL_ON: any call whose arguments contain this text fails. The auto-merge mutation is logged as
+# STUB_MERGE_ERR: `gh pr merge` fails with this message. STUB_FAIL_ON: any call whose arguments contain this text fails. The auto-merge mutation is logged as
 # "auto-merge id=... method=... sha=...".
 cat > "$tmp/bin/gh" <<'STUB'
 #!/bin/sh
@@ -26,7 +26,8 @@ case "$*" in
   "api --paginate repos/o/r/commits/abc/status?"*) printf '%b' "${STUB_STATUSES:-}" ;;
   "pr view 7 --repo o/r --json mergeStateStatus,baseRefName,id "*) echo "${STUB_MERGE_STATE:-BLOCKED} main PR_7" ;;
   "pr view 7 --repo o/r --json headRefOid "*) echo "${STUB_HEAD_NOW:-abc}" ;;
-  "pr merge"*) echo "$*" >> "$STUB_CALLS"; exit "${STUB_MERGE_RC:-0}" ;;
+  "pr merge"*) echo "$*" >> "$STUB_CALLS"
+    [ -n "${STUB_MERGE_ERR:-}" ] && { echo "$STUB_MERGE_ERR" >&2; exit 1; }; exit "${STUB_MERGE_RC:-0}" ;;
   *) echo "unexpected gh $*" >&2; exit 99 ;;
 esac
 STUB
@@ -87,6 +88,13 @@ check "UNSTABLE, non-required check failed: merge" 0 "$now" STUB_MERGE_STATE=UNS
 check "merge_method is passed to the merge" 0 "pr merge 7 --repo o/r --rebase --match-head-commit abc" \
   METHOD=rebase STUB_MERGE_STATE=CLEAN
 check "direct merge failure fails" 1 "$now" STUB_MERGE_STATE=CLEAN STUB_MERGE_RC=1
+refused='X Pull request o/r#7 is not mergeable: the base branch policy prohibits the merge.'
+check "direct merge refused by policy: turn on auto-merge" 0 "$(printf '%s\n%s' "$now" "$on")" STUB_MERGE_STATE=CLEAN \
+  STUB_MERGE_ERR="$refused"
+check "direct merge refused by policy, auto-merge refused: fails" 1 "$(printf '%s\n%s' "$now" "$on")" \
+  STUB_MERGE_STATE=CLEAN STUB_MERGE_ERR="$refused" STUB_MERGE_RC=1
+check "direct merge refused otherwise: fails" 1 "$now" STUB_MERGE_STATE=CLEAN \
+  STUB_MERGE_ERR='X Pull request o/r#7 is not mergeable: the merge commit cannot be cleanly created.'
 check "neutral and skipped required checks pass" 0 "$now" STUB_MERGE_STATE=CLEAN \
   STUB_RULES='req\ta\t15368\nreq\tb\t15368\n' STUB_RUNS='run\t1\t15368\tcompleted\tneutral\ta\nrun\t2\t15368\tcompleted\tskipped\tb\n'
 check "latest run counts: newer success" 0 "$now" STUB_MERGE_STATE=CLEAN \

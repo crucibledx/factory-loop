@@ -5,7 +5,8 @@
 # review runs finish doesn't matter.
 # GitHub only accepts auto-merge while the PR is BLOCKED. When the approved PR is already mergeable (CLEAN, or UNSTABLE
 # because a non-required check, such as this job's own, is pending or failed), the script merges it directly, but only
-# after it has read every required check of the base branch as passing on the approved head.
+# after it has read every required check of the base branch as passing on the approved head. GitHub's merge state can
+# still lag its branch policy; when the direct merge is refused by that policy, the script turns on auto-merge instead.
 # Env: REPO (owner/name), PR (number), APPROVERS (comma-separated logins), METHOD (squash|merge|rebase).
 # Lookups run as plain assignments so an API failure fails the job (set -e) instead of looking like a skip.
 set -eu
@@ -83,6 +84,16 @@ required_checks_not_passed() {
     }'
 }
 
+enable_auto_merge() {
+  # The mutation, not `gh pr merge --auto`: gh merges at once when it sees the PR as mergeable, which would skip the
+  # required-check reading below. expectedHeadOid: never merge a commit other than the approved head.
+  gh api graphql --silent \
+    -f query='mutation($id:ID!,$method:PullRequestMergeMethod!,$sha:GitObjectID!){
+      enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$sha}){clientMutationId}}' \
+    -f id="$pr_id" -f method="$(printf '%s' "$METHOD" | tr '[:lower:]' '[:upper:]')" -f sha="$head"
+  echo "Auto-merge is on for $REPO#$PR at $head ($METHOD)."
+}
+
 if [ "$approved" = "true" ] && [ "$on" != "true" ]; then
   pr_state=$(gh pr view "$PR" --repo "$REPO" --json mergeStateStatus,baseRefName,id \
     --jq '"\(.mergeStateStatus) \(.baseRefName) \(.id)"')
@@ -114,16 +125,20 @@ if [ "$approved" = "true" ] && [ "$on" != "true" ]; then
       exit 0
     fi
     # --match-head-commit: never merge a commit other than the approved head.
-    gh pr merge "$PR" --repo "$REPO" "--$METHOD" --match-head-commit "$head"
-    echo "Merged $REPO#$PR at $head ($METHOD): it was $merge_state and its required checks passed."
+    if merged=$(gh pr merge "$PR" --repo "$REPO" "--$METHOD" --match-head-commit "$head" 2>&1); then
+      echo "Merged $REPO#$PR at $head ($METHOD): it was $merge_state and its required checks passed."
+    else
+      case "$merged" in
+        *"base branch policy prohibits the merge"*)
+          # mergeStateStatus can lag the policy; auto-merge waits for the policy instead of failing the job.
+          echo "::notice::GitHub refused the direct merge of $REPO#$PR by branch policy. Turning on auto-merge instead."
+          enable_auto_merge
+          ;;
+        *) printf '%s\n' "$merged" >&2; exit 1 ;;
+      esac
+    fi
   else
-    # The mutation, not `gh pr merge --auto`: gh merges at once when it sees the PR as mergeable, which would skip the
-    # required-check reading above. expectedHeadOid: never merge a commit other than the approved head.
-    gh api graphql --silent \
-      -f query='mutation($id:ID!,$method:PullRequestMergeMethod!,$sha:GitObjectID!){
-        enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$sha}){clientMutationId}}' \
-      -f id="$pr_id" -f method="$(printf '%s' "$METHOD" | tr '[:lower:]' '[:upper:]')" -f sha="$head"
-    echo "Auto-merge is on for $REPO#$PR at $head ($METHOD)."
+    enable_auto_merge
   fi
 elif [ "$approved" != "true" ] && [ "$on" = "true" ]; then
   gh pr merge "$PR" --repo "$REPO" --disable-auto
