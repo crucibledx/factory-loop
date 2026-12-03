@@ -8,6 +8,11 @@
   jobs" advice said, turned the required check red (seen on factory-loop#76). The failure now names the newest
   review run of the commit, this run only when it is the newest (factory-loop#79).
 
+- `implement-spec` merges `origin/main` into a PR only when GitHub reports a conflict (`DIRTY`) or `main` carries a
+  fix for a failing check, never only because the branch is `BEHIND`: each update dismisses Nazar's approval, turns
+  auto-merge off and re-runs the review. After a conflict merge, the agent reports that the PR needs Nazar's
+  re-approval (factory-loop#74).
+
 - `loop-automerge` turns on auto-merge when GitHub refuses its direct merge of an approved, mergeable PR with "the base
   branch policy prohibits the merge" (`mergeStateStatus` can lag the policy), instead of failing the job. GitHub then
   merges once the policy is satisfied. Any other merge failure still fails the job (factory-loop#74, seen on
