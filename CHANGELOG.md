@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `loop-review`'s `review / review` gate still runs when its run was cancelled or its state or reviewer job did not
+  finish. It passes only if the head commit already has a review from another run and no blocking threads, and
+  otherwise fails as before. Re-running a stale draft-open run of a reviewed head, as the old "Re-run the failed
+  jobs" advice said, turned the required check red (seen on factory-loop#76). The failure now names the newest
+  review run of the commit, this run only when it is the newest (factory-loop#79).
+
 - `implement-spec` merges `origin/main` into a PR only when GitHub reports a conflict (`DIRTY`) or `main` carries a
   fix for a failing check, never only because the branch is `BEHIND`: each update dismisses Nazar's approval, turns
   auto-merge off and re-runs the review. After a conflict merge, the agent reports that the PR needs Nazar's

@@ -61,7 +61,8 @@ def fake_request(method, path, body=None):
             raise RuntimeError("GET compare -> 404")
         return {"status": state["compare"]}
     if method == "GET" and path.endswith("/actions/runs/200"):
-        return {"workflow_id": 9}
+        return {"id": 200, "workflow_id": 9, "event": state.get("own_event", "pull_request"),
+                "status": "in_progress", "html_url": "https://github.com/o/r/actions/runs/200"}
     if method == "GET" and "/actions/workflows/9/runs?event=pull_request&head_sha=" + HEAD in path:
         if state.pop("runs_error", False):
             raise RuntimeError("GET runs -> 502")
@@ -235,6 +236,41 @@ code, out = gate_output([OTHER, stopped[0], stopped[1]])
 check("the newest review run decides: a later usage-limit stop after a plain failure",
       code == 1 and "Review stopped at the usage limit" in out and "runs/150" in out)
 state.update({"jobs": [], "notes": {}})
+
+# factory-loop#76: a stale draft-open run of a reviewed head was re-run; its reviewer ended cancelled again.
+os.environ.update({"REVIEW_RUN_FINISHED": "false", "STATE_RESULT": "success", "REVIEWER_RESULT": "cancelled"})
+NEWER = {"id": 300, "status": "completed", "conclusion": "success", "html_url": URL.replace("100", "300")}
+state["runs"], state["reviews"] = [NEWER, {"id": 200, "status": "in_progress"}], REVIEWED
+check("a run whose reviewer did not finish passes the gate when the head already has a review",
+      exit_code(lr.gate) == 0)
+NODES[0]["isResolved"] = False
+check("... but not while a blocking thread is open", exit_code(lr.gate) == 1)
+NODES[0]["isResolved"] = True
+code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failure", "html_url": URL},
+                         {"id": 200, "status": "in_progress"}])
+check("an unreviewed head whose newest review run is this unfinished one fails, naming this run",
+      code == 1 and "this run's review did not finish (state job success, reviewer job cancelled" in out
+      and "runs/200" in out and "It is the newest review run of abcdef1" in out)
+code, out = gate_output([{**NEWER, "conclusion": "failure"}, {"id": 200, "status": "in_progress"}])
+check("an unreviewed head with a newer review run fails, naming that run instead of this one",
+      code == 1 and "runs/300" in out and "this run's review" not in out)
+state["own_event"] = "pull_request_review"
+code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failure", "html_url": URL}])
+check("a gate-only run whose state job failed is not counted as a review run of the head",
+      code == 1 and "runs/100" in out and "this run's review" not in out)
+del state["own_event"]
+# A cancelled draft-open run keeps its draft snapshot after the PR was marked ready.
+os.environ["PR_DRAFT"] = "true"
+code, out = gate_output([{**NEWER, "conclusion": "failure"}, {"id": 200, "status": "in_progress"}])
+check("a cancelled draft run of a head whose newer ready run failed names that run, not the draft advice",
+      code == 1 and "runs/300" in out and "was a draft" not in out and "this run's review" not in out)
+code, out = gate_output([{"id": 100, "status": "completed", "conclusion": "failure", "html_url": URL},
+                         {"id": 200, "status": "in_progress"}])
+check("a cancelled draft run with only older runs of the head keeps the draft advice",
+      code == 1 and "the PR was a draft when this run started" in out and "runs/100" not in out)
+del os.environ["PR_DRAFT"]
+for name in ("REVIEW_RUN_FINISHED", "STATE_RESULT", "REVIEWER_RESULT"):
+    del os.environ[name]
 del os.environ["GITHUB_RUN_ID"]
 state["reviews"] = REVIEWED
 
@@ -538,9 +574,12 @@ check("the review job checks out only factory-loop and never gets the Factory ke
       len(checkouts) == 1 and "repository: crucibledx/factory-loop" in checkouts[0].split("- ")[0]
       and "pull_request.head.sha" not in review_job.split("env:", 1)[1].split("steps:", 1)[1]
       and "FACTORY_API_KEY" not in review_job)
-check("the review job fails when the run was cancelled or the reviewer did not succeed",
+finished_step = review_job.split("- name: Check the reviewer finished", 1)[1].split("\n      - ", 1)[0]
+check("a cancelled run or an unfinished state or reviewer job is handed to the gate, which still runs",
       "always() && (cancelled() || needs.state.result != 'success' ||\n"
-      "          (needs.reviewer.result != 'success' && needs.reviewer.result != 'skipped'))" in review_job)
+      "          (needs.reviewer.result != 'success' && needs.reviewer.result != 'skipped'))" in finished_step
+      and 'echo "REVIEW_RUN_FINISHED=false" >> "$GITHUB_ENV"' in finished_step and "exit 1" not in finished_step
+      and "if: always()" in review_job.split("uses: actions/checkout@", 1)[1].split("\n      - ", 1)[0])
 check("the artifact is downloaded before factory-loop is checked out",
       review_job.index("name: Download the review") < review_job.index("uses: actions/checkout@"))
 check("the reviewer job sets up the resolved toolchain without lifecycle scripts, never the Bun-only steps",
@@ -567,7 +606,8 @@ check("the review job never skips a draft: its gate runs, told the PR was a draf
       "needs: [state, reviewer]" in review_job and "outputs.draft" not in review_job.split("runs-on:", 1)[0]
       and "PR_DRAFT: ${{ needs.state.outputs.draft }}" in review_job
       and "run: python3 .factory-loop/review/loop_review.py gate" in review_job.split("- name: Gate", 1)[1]
-      and "if:" not in review_job.split("- name: Gate", 1)[1]
+      and review_job.split("- name: Gate", 1)[1].count("if:") == 1
+      and "if: always()\n        run: python3 .factory-loop/review/loop_review.py gate" in review_job
       and "needs.state.result != 'success'" in review_job.split("- name: Check the reviewer finished", 1)[1]
       .split("run:", 1)[0])
 state_step = "\n".join(line.strip() for line in state_job.split("run: |\n", 1)[1].splitlines())
