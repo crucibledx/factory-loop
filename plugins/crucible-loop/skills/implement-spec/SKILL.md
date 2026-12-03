@@ -37,8 +37,9 @@ runs the review on the wrong commit. Then repeat:
 
 1. **Wait** for every check on the head commit, including `review`: `gh pr checks <n> --watch`. Never act on results
    from an older commit.
-2. **Collect everything at once:** failing CI jobs (`gh run view <id> --log-failed`) and every unresolved review
-   thread (GraphQL `reviewThreads` with `isResolved`, or the gate output in the `review` job summary).
+2. **Collect everything at once:** failing CI jobs (`gh run view <id> --log-failed`), every unresolved review
+   thread (GraphQL `reviewThreads` with `isResolved`, or the gate output in the `review` job summary), and a merge
+   conflict with `main` (see Updating from main).
 3. **Fix all of it in one batch** and run the repo checks locally. Commit, but do not push yet.
 4. **Reply on each thread before pushing**, so the follow-up review sees your replies. Use a direct reply (never a
    pending review):
@@ -54,6 +55,18 @@ runs the review on the wrong commit. Then repeat:
 6. **Done** when CI and `review` are green on the head commit and no P0/P1 thread is unresolved. P2 threads: fix them
    or answer with a reason; they do not block. Update the PR body (below), mark ready, and post the PR link where the
    work was requested (Slack thread or issue).
+
+## Updating from main
+
+Merge `origin/main` into the PR branch (never rebase) only when:
+
+- `gh pr view <n> --json mergeStateStatus` shows `DIRTY`: the PR has a merge conflict; or
+- a check failing on the PR is fixed on `main`. Name that fix (commit or PR) in your report.
+
+Never merge it only because the branch is `BEHIND`: a PR that is only behind still merges (the rulesets do not
+require up-to-date branches), while every push dismisses Nazar's approval, turns auto-merge off and re-runs the
+review. After a conflict merge, say in your report, and where the work was requested, that the PR needs Nazar's
+re-approval.
 
 ## When to stop and ask Nazar
 
